@@ -30,7 +30,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(label("FOOTBALL STUDIO",25,0xFFFFFFFF.toInt(),true));content.addView(label("ANALISADOR DE TENDÊNCIAS",12,0xFF94A3B8.toInt(),true));content.addView(space(20))
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(16,16,16,16);setBackgroundColor(0xFF151D2E.toInt())}
         panel.addView(label("MONITORAMENTO",13,0xFF94A3B8.toInt(),true));status=label("Captura desligada. Toque em ‘Ler tela’ para autorizar a leitura.",14,0xFFFFFFFF.toInt(),false);panel.addView(status)
-        panel.addView(button("▶  LER TELA DO JOGO",0xFF334155.toInt()){requestScreenCapture()});content.addView(panel);content.addView(space(18))
+        panel.addView(button("▶  LER TELA DO JOGO",0xFF334155.toInt()){requestScreenCapture()});\n        panel.addView(button("ABRIR FOOTBALL STUDIO",0xFF166534.toInt()){startActivity(Intent(this,WebGameActivity::class.java))});content.addView(panel);content.addView(space(18))
         content.addView(label("REGISTRAR RESULTADO",16,0xFFFFFFFF.toInt(),true));content.addView(label("Use estes botões para corrigir ou inserir um resultado manualmente.",12,0xFF94A3B8.toInt(),false))
         val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER}
         row.addView(button("CASA",0xFFB91C1C.toInt()){addResult("C")},LinearLayout.LayoutParams(0,54,1f));row.addView(spaceHorizontal(8))
