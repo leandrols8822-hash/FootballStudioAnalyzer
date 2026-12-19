@@ -148,7 +148,7 @@ class MainActivity : AppCompatActivity() {
     private fun addResult(value: String) {
         results.add(value)
         saveAndRefresh()
-        checkForTrendAlert()
+        notifyCurrentTrend()
     }
 
     private fun saveAndRefresh() {
@@ -175,35 +175,45 @@ class MainActivity : AppCompatActivity() {
             "Sequência atual: ${streak}x ${results.last()}  •  Últimas 10: ${results.takeLast(10).joinToString("-")}"
     }
 
-    private fun checkForTrendAlert() {
+    // Descreve a frequência recente; não prevê a próxima rodada.
+    private fun notifyCurrentTrend() {
         val sample = results.takeLast(20)
-        if (sample.size < 15) return
+        if (sample.size < 10) return
         val counts = listOf("C", "E", "V").associateWith { code -> sample.count { it == code } }
-        val leader = counts.maxByOrNull { it.value } ?: return
-        val percentage = leader.value * 100 / sample.size
-        if (percentage < 60) return
-        val lastColor = prefs.getString("last_trend_alert", "")
-        val lastAt = prefs.getLong("last_trend_alert_at", 0L)
-        val now = System.currentTimeMillis()
-        if (lastColor == leader.key && now - lastAt < 60 * 60 * 1000L) return
-        val colorName = when (leader.key) { "C" -> "CASA (vermelho)"; "E" -> "EMPATE (amarelo)"; else -> "VISITANTE (azul)" }
-        val manager = getSystemService(NotificationManager::class.java)
+        val maxCount = counts.values.maxOrNull() ?: return
+        val leaders = counts.filterValues { it == maxCount }.keys
+        val title: String
+        val message: String
+        val detail: String
+        if (leaders.size != 1) {
+            title = "Football Studio • sem cor predominante"
+            message = "As cores estão empatadas nas últimas ${sample.size} rodadas."
+            detail = message + "\nHistórico sem predominância clara. Isto não prevê a próxima rodada."
+        } else {
+            val leader = leaders.first()
+            val colorName = when (leader) {
+                "C" -> "CASA (vermelho)"
+                "E" -> "EMPATE (amarelo)"
+                else -> "VISITANTE (azul)"
+            }
+            val percentText = String.format(java.util.Locale.getDefault(), "%.1f", maxCount * 100.0 / sample.size)
+            title = "Tendência observada: $colorName"
+            message = "$colorName: $maxCount de ${sample.size} rodadas ($percentText%)."
+            detail = message + "\nFrequência nas últimas rodadas registradas. Não é previsão nem recomendação de aposta."
+        }
         val notification = NotificationCompat.Builder(this, "trend_alerts")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Frequência observada no histórico")
-            .setContentText("$colorName apareceu em $percentage% das últimas ${sample.size} rodadas.")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(
-                "$colorName apareceu em $percentage% das últimas ${sample.size} rodadas. Isso descreve apenas a amostra passada e não prevê a próxima rodada."
-            ))
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
             .build()
         if (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-            manager.notify(21, notification)
-            prefs.edit().putString("last_trend_alert", leader.key).putLong("last_trend_alert_at", now).apply()
+            getSystemService(NotificationManager::class.java).notify(22, notification)
         }
     }
-
     private fun createTrendChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel("trend_alerts", "Alertas de frequência", NotificationManager.IMPORTANCE_DEFAULT)
