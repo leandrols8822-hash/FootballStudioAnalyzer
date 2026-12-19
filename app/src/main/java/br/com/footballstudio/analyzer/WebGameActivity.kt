@@ -42,8 +42,8 @@ class WebGameActivity : Activity() {
             CookieManager.getInstance().setAcceptCookie(true)
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    progress.progress = newProgress
-                    progress.visibility = if (newProgress in 1..99) ProgressBar.VISIBLE else ProgressBar.GONE
+                    this@WebGameActivity.progress.progress = newProgress
+                    this@WebGameActivity.progress.visibility = if (newProgress in 1..99) ProgressBar.VISIBLE else ProgressBar.GONE
                 }
             }
             webViewClient = object : WebViewClient() {
