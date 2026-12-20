@@ -163,7 +163,7 @@ class ScreenReaderService : Service() {
     // Visual VCC means chronological red, red, blue.
     private fun processNewHistory(visualOrder: String) {
         if (visualOrder.length < 3) return
-        val newest = visualOrder.first()
+        val newest = visualOrder.first().toString()
 
         if (!signalActive) {
             when {
