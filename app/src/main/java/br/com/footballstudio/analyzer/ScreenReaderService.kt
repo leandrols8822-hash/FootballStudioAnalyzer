@@ -1,7 +1,6 @@
 package br.com.footballstudio.analyzer
 
 import android.app.*
-import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -12,59 +11,221 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
-import android.util.DisplayMetrics
 import android.view.WindowManager
+import android.util.DisplayMetrics
+import androidx.core.app.NotificationCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
-class ScreenReaderService:Service(){
- private var projection:MediaProjection?=null
- private var display:VirtualDisplay?=null
- private var reader:ImageReader?=null
- private var lastDetected=""
- private var lastAt=0L
- private val projectionCallback=object:MediaProjection.Callback(){override fun onStop(){display?.release();display=null;reader?.close();reader=null;stopSelf()}}
- override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
-  createNotification()
-  val code=intent?.getIntExtra("resultCode",Activity.RESULT_CANCELED)?:Activity.RESULT_CANCELED
-  val data=if(Build.VERSION.SDK_INT>=33)intent?.getParcelableExtra("data",Intent::class.java) else @Suppress("DEPRECATION") intent?.getParcelableExtra("data")
-  if(code!=Activity.RESULT_OK||data==null){stopSelf();return START_NOT_STICKY}
-  val manager=getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-  projection=manager.getMediaProjection(code,data);projection?.registerCallback(projectionCallback,null)
-  val metrics=DisplayMetrics()
-  @Suppress("DEPRECATION") (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-  reader=ImageReader.newInstance(metrics.widthPixels,metrics.heightPixels,PixelFormat.RGBA_8888,2)
-  display=projection?.createVirtualDisplay("StudioAnalyzer",metrics.widthPixels,metrics.heightPixels,metrics.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader?.surface,null,null)
-  reader?.setOnImageAvailableListener({source->
-   val image=source.acquireLatestImage()?:return@setOnImageAvailableListener
-   try{val plane=image.planes[0];val buffer=plane.buffer;val pixelStride=plane.pixelStride;val rowStride=plane.rowStride;val rowPadding=rowStride-pixelStride*image.width
-    val bitmap=Bitmap.createBitmap(image.width+rowPadding/pixelStride,image.height,Bitmap.Config.ARGB_8888);bitmap.copyPixelsFromBuffer(buffer)
-    val cropped=Bitmap.createBitmap(bitmap,0,0,image.width,image.height);bitmap.recycle();recognize(cropped)
-   }catch(_:Exception){}finally{image.close()}
-  },null)
-  return START_STICKY
- }
- private fun recognize(bitmap:Bitmap){
-  val image=InputImage.fromBitmap(bitmap,0)
-  TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).addOnSuccessListener{result->
-   val text=result.text.uppercase()
-   val detected=when{
-    text.contains("RESULTADO: CASA")||text.contains("VENCEDOR CASA")||text.contains("HOME WINS")->"CASA"
-    text.contains("RESULTADO: VISITANTE")||text.contains("VENCEDOR VISITANTE")||text.contains("AWAY WINS")->"VISITANTE"
-    text.contains("RESULTADO: EMPATE")||text.contains("DRAW")->"EMPATE"
-    else->""
-   }
-   val now=System.currentTimeMillis()
-   if(detected.isNotEmpty()&&(detected!=lastDetected||now-lastAt>15000)){lastDetected=detected;lastAt=now;sendBroadcast(Intent("br.com.footballstudio.analyzer.DETECTED").setPackage(packageName).putExtra("result",detected))}
-  }.addOnCompleteListener{bitmap.recycle()}
- }
- private fun createNotification(){
-  val channel="screen_reader"
-  if(Build.VERSION.SDK_INT>=26){val manager=getSystemService(NotificationManager::class.java);manager.createNotificationChannel(NotificationChannel(channel,"Leitura da tela",NotificationManager.IMPORTANCE_LOW))}
-  val notification=if(Build.VERSION.SDK_INT>=26)Notification.Builder(this,channel) else Notification.Builder(this)
-  startForeground(7,notification.setContentTitle("Football Studio Analyzer").setContentText("Leitura de tela ativa").setSmallIcon(android.R.drawable.ic_menu_view).build())
- }
- override fun onDestroy(){display?.release();reader?.close();projection?.unregisterCallback(projectionCallback);projection?.stop();super.onDestroy()}
- override fun onBind(intent:Intent?):IBinder?=null
+class ScreenReaderService : Service() {
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    private var reader: ImageReader? = null
+    private var lastFrameAt = 0L
+    private var lastSignature = ""
+    private var signalActive = false
+    private var attempts = 0
+    private var lastAlertAt = 0L
+
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() {
+            display?.release()
+            display = null
+            reader?.close()
+            reader = null
+            stopSelf()
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        createForegroundNotification()
+        val code = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+        val data = if (Build.VERSION.SDK_INT >= 33)
+            intent?.getParcelableExtra("data", Intent::class.java)
+        else @Suppress("DEPRECATION") intent?.getParcelableExtra("data")
+        if (code != Activity.RESULT_OK || data == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projection = manager.getMediaProjection(code, data)
+        projection?.registerCallback(projectionCallback, null)
+
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
+
+        reader = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, PixelFormat.RGBA_8888, 2)
+        display = projection?.createVirtualDisplay(
+            "StudioAnalyzer", metrics.widthPixels, metrics.heightPixels, metrics.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, null
+        )
+        reader?.setOnImageAvailableListener({ source ->
+            val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+            try {
+                val now = System.currentTimeMillis()
+                if (now - lastFrameAt < 800) {
+                    image.close()
+                    return@setOnImageAvailableListener
+                }
+                lastFrameAt = now
+                val plane = image.planes[0]
+                val bitmapWithPadding = Bitmap.createBitmap(
+                    image.width + (plane.rowStride - plane.pixelStride * image.width) / plane.pixelStride,
+                    image.height, Bitmap.Config.ARGB_8888
+                )
+                bitmapWithPadding.copyPixelsFromBuffer(plane.buffer)
+                val bitmap = Bitmap.createBitmap(bitmapWithPadding, 0, 0, image.width, image.height)
+                bitmapWithPadding.recycle()
+                recognizeTopHistory(bitmap)
+            } catch (_: Exception) {
+                // A transient frame may be unavailable while Chrome redraws.
+            } finally {
+                image.close()
+            }
+        }, null)
+        return START_NOT_STICKY
+    }
+
+    private data class Mark(val x: Int, val color: String)
+
+    private fun recognizeTopHistory(bitmap: Bitmap) {
+        val input = InputImage.fromBitmap(bitmap, 0)
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            .process(input)
+            .addOnSuccessListener { result ->
+                val marks = mutableListOf<Mark>()
+                for (block in result.textBlocks) {
+                    for (line in block.lines) {
+                        for (element in line.elements) {
+                            val box = element.boundingBox ?: continue
+                            if (box.top > bitmap.height * 0.18f) continue
+                            val letter = element.text.trim().uppercase()
+                            if (letter != "C" && letter != "E" && letter != "V") continue
+                            val color = sampleLetterColor(bitmap, box) ?: continue
+                            marks.add(Mark(box.centerX(), color))
+                        }
+                    }
+                }
+                val ordered = marks.sortedBy { it.x }
+                    .fold(mutableListOf<Mark>()) { acc, mark ->
+                        if (acc.isEmpty() || mark.x - acc.last().x > bitmap.width * 0.025f) acc.add(mark)
+                        acc
+                    }
+                val signature = ordered.take(18).joinToString("") { it.color }
+                if (signature.length >= 3 && signature != lastSignature) {
+                    val isNewRound = lastSignature.isNotEmpty()
+                    lastSignature = signature
+                    if (isNewRound) processNewHistory(signature)
+                }
+            }
+            .addOnCompleteListener { bitmap.recycle() }
+    }
+
+    // Reads the colored glyph itself, not the decorative shield/background.
+    private fun sampleLetterColor(bitmap: Bitmap, box: android.graphics.Rect): String? {
+        val left = box.left.coerceIn(0, bitmap.width - 1)
+        val right = box.right.coerceIn(left + 1, bitmap.width)
+        val top = box.top.coerceIn(0, bitmap.height - 1)
+        val bottom = box.bottom.coerceIn(top + 1, bitmap.height)
+        var red = 0
+        var blue = 0
+        var yellow = 0
+        var y = top
+        while (y < bottom) {
+            var x = left
+            while (x < right) {
+                val pixel = bitmap.getPixel(x, y)
+                val r = android.graphics.Color.red(pixel)
+                val g = android.graphics.Color.green(pixel)
+                val b = android.graphics.Color.blue(pixel)
+                if (r > 135 && r > g * 1.35 && r > b * 1.25) red++
+                if (b > 115 && b > r * 1.25 && b > g * 1.05) blue++
+                if (r > 150 && g > 125 && r > b * 1.35 && g > b * 1.2) yellow++
+                x += 2
+            }
+            y += 2
+        }
+        val best = maxOf(red, blue, yellow)
+        if (best < 2) return null
+        return when (best) {
+            red -> "C"
+            blue -> "V"
+            else -> "E"
+        }
+    }
+
+    // The newest result is at the LEFT. Thus chronological V,V,C appears visually as C,V,V.
+    private fun processNewHistory(visualOrder: String) {
+        val newest = visualOrder.firstOrNull() ?: return
+        if (!signalActive) {
+            if (visualOrder.startsWith("CVV")) {
+                signalActive = true
+                attempts = 0
+                postAlert("SINAL: ENTRADA NO VERMELHO", "Padrão observado: azul → azul → vermelho. Acompanhe até 3 tentativas.")
+            }
+        } else {
+            attempts++
+            if (newest == "C") {
+                postAlert("SINAL ENCERRADO", "Resultado vermelho observado. Ciclo finalizado após $attempts tentativa(s).")
+                signalActive = false
+                attempts = 0
+            } else if (attempts >= 3) {
+                postAlert("SINAL ENCERRADO", "Limite de 3 tentativas atingido sem confirmação do vermelho.")
+                signalActive = false
+                attempts = 0
+            } else {
+                postAlert("ENTRADA NO VERMELHO • TENTATIVA ${attempts + 1}/3", "Acompanhe a próxima rodada. O histórico não garante o resultado.")
+            }
+        }
+    }
+
+    private fun postAlert(title: String, message: String) {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(
+                NotificationChannel("studio_signals", "Sinais Football Studio", NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
+        val notification = NotificationCompat.Builder(this, "studio_signals")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(41, notification)
+    }
+
+    private fun createForegroundNotification() {
+        val channel = "screen_reader"
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(channel, "Monitoramento da tela", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channel) else Notification.Builder(this)
+        startForeground(
+            7,
+            builder.setContentTitle("Football Studio Analyzer")
+                .setContentText("Monitorando o histórico no Chrome")
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .build()
+        )
+    }
+
+    override fun onDestroy() {
+        display?.release()
+        reader?.close()
+        projection?.unregisterCallback(projectionCallback)
+        projection?.stop()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
 }
