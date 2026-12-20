@@ -26,6 +26,7 @@ class ScreenReaderService : Service() {
     private var lastFrameAt = 0L
     private var lastSignature = ""
     private var signalActive = false
+    private var signalColor = ""
     private var attempts = 0
     private var lastAlertAt = 0L
 
@@ -158,28 +159,54 @@ class ScreenReaderService : Service() {
         }
     }
 
-    // The newest result is at the LEFT. Thus chronological V,V,C appears visually as C,V,V.
+    // The newest result is at the LEFT. Visual CVV means chronological blue, blue, red.
+    // Visual VCC means chronological red, red, blue.
     private fun processNewHistory(visualOrder: String) {
-        val newest = visualOrder.firstOrNull() ?: return
+        if (visualOrder.length < 3) return
+        val newest = visualOrder.first()
+
         if (!signalActive) {
-            if (visualOrder.startsWith("CVV")) {
-                signalActive = true
-                attempts = 0
-                postAlert("SINAL: ENTRADA NO VERMELHO", "Padrão observado: azul → azul → vermelho. Acompanhe até 3 tentativas.")
+            when {
+                visualOrder.startsWith("CVV") -> {
+                    signalActive = true
+                    signalColor = "VERMELHO"
+                    attempts = 0
+                    postAlert(
+                        "SINAL: ENTRADA NO VERMELHO",
+                        "Tendência observada: azul → azul → vermelho. Até 3 tentativas; confirme o resultado no jogo."
+                    )
+                }
+                visualOrder.startsWith("VCC") -> {
+                    signalActive = true
+                    signalColor = "AZUL"
+                    attempts = 0
+                    postAlert(
+                        "SINAL: ENTRADA NO AZUL",
+                        "Tendência observada: vermelho → vermelho → azul. Até 3 tentativas; confirme o resultado no jogo."
+                    )
+                }
             }
+            return
+        }
+
+        attempts++
+        val hit = (signalColor == "VERMELHO" && newest == "C") ||
+                  (signalColor == "AZUL" && newest == "V")
+        if (hit) {
+            postAlert("SINAL ENCERRADO: $signalColor", "Resultado da cor indicada observado após $attempts atualização(ões) do histórico.")
+            signalActive = false
+            signalColor = ""
+            attempts = 0
+        } else if (attempts >= 3) {
+            postAlert("SINAL ENCERRADO", "Limite de 3 tentativas atingido para $signalColor. Nenhum resultado garantido.")
+            signalActive = false
+            signalColor = ""
+            attempts = 0
         } else {
-            attempts++
-            if (newest == "C") {
-                postAlert("SINAL ENCERRADO", "Resultado vermelho observado. Ciclo finalizado após $attempts tentativa(s).")
-                signalActive = false
-                attempts = 0
-            } else if (attempts >= 3) {
-                postAlert("SINAL ENCERRADO", "Limite de 3 tentativas atingido sem confirmação do vermelho.")
-                signalActive = false
-                attempts = 0
-            } else {
-                postAlert("ENTRADA NO VERMELHO • TENTATIVA ${attempts + 1}/3", "Acompanhe a próxima rodada. O histórico não garante o resultado.")
-            }
+            postAlert(
+                "ENTRADA NO $signalColor • TENTATIVA ${attempts + 1}/3",
+                "Sinal em acompanhamento. O histórico não garante o próximo resultado."
+            )
         }
     }
 
